@@ -659,7 +659,16 @@ const Dashboard: React.FC<DashboardProps> = ({ summary, canViewCost = false }) =
                             ))}
                           </div>
                         </td>
-                        <td className="px-6 py-3.5 text-sm text-gray-500 text-right">{fmtNum(emp.capacityHours)}h</td>
+                        <td
+                          className="px-6 py-3.5 text-sm text-gray-500 text-right"
+                          title={
+                            emp.capacidadeDesde || emp.capacidadeAte
+                              ? `Capacidade contada ${emp.capacidadeDesde ? `desde ${emp.capacidadeDesde.split('-').reverse().join('/')}` : ''}${emp.capacidadeAte ? ` até ${emp.capacidadeAte.split('-').reverse().join('/')}` : ''}${emp.periodoInferido ? ' (pelos apontamentos; defina as datas no cadastro para ajustar)' : ''}`
+                              : undefined
+                          }
+                        >
+                          {fmtNum(emp.capacityHours)}h{emp.periodoInferido && <span className="text-gray-400">*</span>}
+                        </td>
                         <td className="px-6 py-3.5 text-sm text-gray-500 text-right">{fmtNum(emp.totalHours)}h</td>
                         <td className="px-6 py-3.5 text-sm text-gray-500 text-right">
                            <span className={`px-2 py-1 rounded text-xs font-bold ${

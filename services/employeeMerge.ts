@@ -14,8 +14,7 @@ import { formatPersonName } from './format';
 // A fusão é feita por nome e sobrenome normalizados, na leitura: vale para
 // qualquer período, presente ou passado, sem depender de migração de dados.
 
-/** Chave de identidade: sem acento, apóstrofo, caixa ou domínio de e-mail. */
-export const personKey = (bruto: string): string =>
+const chaveBruta = (bruto: string): string =>
   formatPersonName(bruto)
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -23,6 +22,29 @@ export const personKey = (bruto: string): string =>
     .toLowerCase()
     // Sem espaços: o eKyte às vezes junta nome e sobrenome ("Cristianomachado").
     .replace(/\s+/g, '');
+
+/**
+ * Mesma pessoa com contas de nomes diferentes no eKyte — a fusão por nome não
+ * pega. Chave normalizada de uma conta -> chave e nome de quem ela é.
+ *
+ * Dyonathan: apontava pela conta pessoal (dyonathan.souza@gmail.com) e ganhou
+ * a corporativa (dyonathan.hessler@v4company.com) em nov/2026. Sem isto ele
+ * aparecia duas vezes, com a capacidade contada em dobro.
+ */
+const MESMA_PESSOA: Record<string, { chave: string; nome: string }> = {
+  dyonathansouza: { chave: 'dyonathanhessler', nome: 'Dyonathan Hessler' },
+  dyonathanhessler: { chave: 'dyonathanhessler', nome: 'Dyonathan Hessler' },
+};
+
+/** Chave de identidade: sem acento, apóstrofo, caixa ou domínio de e-mail. */
+export const personKey = (bruto: string): string => {
+  const k = chaveBruta(bruto);
+  return MESMA_PESSOA[k]?.chave ?? k;
+};
+
+/** Nome fixado para a chave, quando a pessoa tem mais de uma conta. */
+const nomeFixado = (chave: string): string | undefined =>
+  Object.values(MESMA_PESSOA).find(p => p.chave === chave)?.nome;
 
 const isEmail = (nome: string) => nome.includes('@');
 
@@ -63,7 +85,7 @@ export const mergeEmployees = (employees: EmployeeConfig[]): EmployeeMergeResult
   const merged: { from: string; to: string }[] = [];
 
   grupos.forEach((grupo, k) => {
-    const nome = melhorNome(grupo);
+    const nome = nomeFixado(k) ?? melhorNome(grupo);
     canonicalByKey.set(k, nome);
 
     if (grupo.length === 1) {
@@ -104,7 +126,7 @@ export const mergeEmployees = (employees: EmployeeConfig[]): EmployeeMergeResult
 
 /** Nome canônico do executor de um apontamento. */
 export const resolveEmployeeName = (bruto: string, canonicalByKey: Map<string, string>): string =>
-  canonicalByKey.get(personKey(bruto)) ?? formatPersonName(bruto);
+  canonicalByKey.get(personKey(bruto)) ?? nomeFixado(personKey(bruto)) ?? formatPersonName(bruto);
 
 /** Reescreve o executor dos apontamentos para o nome canônico. */
 export const canonicalizeEntries = (entries: TimeEntry[], canonicalByKey: Map<string, string>): TimeEntry[] =>

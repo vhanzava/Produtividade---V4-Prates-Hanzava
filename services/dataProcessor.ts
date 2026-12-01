@@ -1,6 +1,8 @@
 import { TimeEntry, EmployeeConfig, ClientConfig, ClientSummary, EmployeeSummary, DashboardSummary, DepartmentSummary, DepartmentType, ClientCategory, ImplementationType } from '../types';
 import { mergeEmployees, canonicalizeEntries } from './employeeMerge';
 import { getEmployeeMonthCost } from './employeeCost';
+import { countWeekdays, fatorJornada, HORAS_POR_DIA } from './calendar';
+import { buildActiveWindows } from './activeWindow';
 
 /**
  * Prazo padrão de implementação, em meses, quando o cliente não tem
@@ -256,26 +258,8 @@ const getHolidays = (year: number): string[] => {
   return [...fixed, carnivalMon, carnivalTue, goodFriday, corpusChristi];
 };
 
-// Helper: Count working days (Mon-Fri) in range, excluding ONLY weekends
-const countWorkingDays = (start: Date, end: Date): number => {
-  let count = 0;
-  const current = new Date(start);
-  current.setHours(0,0,0,0);
-  const last = new Date(end);
-  last.setHours(0,0,0,0);
-
-  while (current <= last) {
-    const day = current.getDay();
-    
-    // 0 is Sunday, 6 is Saturday. Mon(1)-Fri(5) are working days.
-    // Holidays are considered working days as per user request.
-    if (day !== 0 && day !== 6) {
-      count++;
-    }
-    current.setDate(current.getDate() + 1);
-  }
-  return count;
-};
+// Dias úteis (seg–sex) do intervalo; feriados contam como dia útil. Ver calendar.ts.
+const countWorkingDays = countWeekdays;
 
 export const calculateSummary = (
   entries: TimeEntry[], 
@@ -303,6 +287,11 @@ export const calculateSummary = (
   const fusao = mergeEmployees(employees);
   employees = fusao.employees;
   entries = canonicalizeEntries(entries, fusao.canonicalByKey);
+
+  // Período ativo de cada pessoa, calculado sobre a base inteira (não só o
+  // filtro): o primeiro e o último apontamento de alguém podem estar fora da
+  // janela olhada. Ver activeWindow.ts.
+  const janelas = buildActiveWindows(employees, canonicalizeEntries(allEntries, fusao.canonicalByKey));
 
   const empMap = new Map(employees.map(e => [e.name, e]));
   const clientMap = new Map(clients.map(c => [c.name, c]));
@@ -612,23 +601,33 @@ export const calculateSummary = (
    * média do departamento para baixo e sugerindo ociosidade que não existe.
    * Quem saiu no meio do período continua aparecendo — as horas dele são reais.
    */
-  const isEmployeeInPeriod = (config?: EmployeeConfig): boolean => {
-      if (!config) return true; // veio dos apontamentos, logo trabalhou
-      if (config.endDate && new Date(config.endDate + 'T23:59:59') < start) return false;
-      if (config.startDate && new Date(config.startDate + 'T00:00:00') > end) return false;
+  // Usa o período ativo (cadastro ou inferido dos apontamentos), não só as
+  // datas do cadastro: quem parou de apontar há semanas e nunca recebeu data
+  // de saída também deixa de somar capacidade.
+  const isEmployeeInPeriod = (name: string): boolean => {
+      const j = janelas.get(name);
+      if (!j || j.semApontamento) return false;
+      if (j.fim && new Date(j.fim + 'T23:59:59') < start) return false;
+      if (j.inicio && new Date(j.inicio + 'T00:00:00') > end) return false;
       return true;
   };
 
   const allEmpNames = new Set(
       [...empMap.keys(), ...empStats.keys()].filter(name =>
           // Com horas apontadas, entra de qualquer jeito: o custo é real.
-          (empStats.get(name)?.hours ?? 0) > 0 || isEmployeeInPeriod(empMap.get(name))
+          (empStats.get(name)?.hours ?? 0) > 0 || isEmployeeInPeriod(name)
       )
   );
 
   allEmpNames.forEach(name => {
       const stat = empStats.get(name) || { hours: 0, cost: 0 };
       const config = empMap.get(name);
+      const janela = janelas.get(name);
+      const inicioAtivo = janela?.inicio;
+      const fimAtivo = janela?.fim;
+      // "Sem executor" é apontamento órfão, não uma pessoa: não tem capacidade.
+      const temCapacidade = name !== 'Sem executor' && !!janela && !janela.semApontamento;
+      const horasDia = HORAS_POR_DIA * fatorJornada(config?.defaultHours);
 
       let totalCapacity = 0;
       let dept: string = 'Outros';
@@ -640,9 +639,11 @@ export const calculateSummary = (
       // Usa horas manuais se pelo menos uma vertical do player tiver valor configurado
       const useManual = playerVerticals.some(v => (vertHours[v] ?? 0) > 0);
 
-      if (config) {
-          dept = config.department;
+      if (config) dept = config.department;
 
+      if (!temCapacidade) {
+          // Sem capacidade: entra só com as horas (e o custo) que apontou.
+      } else if (config) {
           if (useManual) {
               // Capacidade manual: horas DIÁRIAS × dias úteis do mês × proRata
               // Mesma lógica do auto (8h × dias úteis), mas com o valor configurado pelo usuário
@@ -651,7 +652,7 @@ export const calculateSummary = (
                   const monthStart = new Date(y, month - 1, 1);
                   const monthEnd = new Date(y, month, 0);
                   const workingDays = countWorkingDays(monthStart, monthEnd);
-                  const ratio = getProRataRatio(m, config.startDate, config.endDate);
+                  const ratio = getProRataRatio(m, inicioAtivo, fimAtivo);
                   playerVerticals.forEach(v => {
                       const dailyH = vertHours[v] ?? 0;
                       const contribution = workingDays * dailyH * ratio;
@@ -660,32 +661,33 @@ export const calculateSummary = (
                   });
               });
           } else {
-              // Auto: 8h × dias úteis, dividido igualmente entre verticais
+              // Auto: 8h (× fração da jornada) × dias úteis reais do mês,
+              // dividido igualmente entre verticais
               activeMonths.forEach(m => {
                   const [y, month] = m.split('-').map(Number);
                   const monthStart = new Date(y, month - 1, 1);
                   const monthEnd = new Date(y, month, 0);
-                  const monthlyCap = countWorkingDays(monthStart, monthEnd) * 8;
-                  const ratio = getProRataRatio(m, config.startDate, config.endDate);
+                  const monthlyCap = countWorkingDays(monthStart, monthEnd) * horasDia;
+                  const ratio = getProRataRatio(m, inicioAtivo, fimAtivo);
                   totalCapacity += monthlyCap * ratio;
               });
               const share = totalCapacity / playerVerticals.length;
               playerVerticals.forEach(v => { capacityByVertical[v] += share; });
           }
       } else {
-          // Sem config: auto sem pro-rata de datas
+          // Sem cadastro: período ativo vem só dos apontamentos
           activeMonths.forEach(m => {
               const [y, month] = m.split('-').map(Number);
               const monthStart = new Date(y, month - 1, 1);
               const monthEnd = new Date(y, month, 0);
-              const monthlyCap = countWorkingDays(monthStart, monthEnd) * 8;
-              totalCapacity += monthlyCap * getProRataRatio(m);
+              const monthlyCap = countWorkingDays(monthStart, monthEnd) * horasDia;
+              totalCapacity += monthlyCap * getProRataRatio(m, inicioAtivo, fimAtivo);
           });
           const share = totalCapacity / playerVerticals.length;
           playerVerticals.forEach(v => { capacityByVertical[v] += share; });
       }
 
-      if (totalCapacity === 0 && activeMonths.length === 0) totalCapacity = 160;
+      if (temCapacidade && totalCapacity === 0 && activeMonths.length === 0) totalCapacity = 160;
 
       employeeSummaries.push({
           name,
@@ -695,7 +697,10 @@ export const calculateSummary = (
           costGenerated: stat.cost,
           department: dept,
           verticals: playerVerticals,
-          endDate: config?.endDate
+          endDate: config?.endDate,
+          capacidadeDesde: temCapacidade ? inicioAtivo : undefined,
+          capacidadeAte: temCapacidade ? fimAtivo : undefined,
+          periodoInferido: !!(janela?.inicioInferido || janela?.fimInferido),
       });
 
       const dStat = deptStats.get(dept)!;

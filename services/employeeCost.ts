@@ -1,4 +1,5 @@
 import { EmployeeConfig } from '../types';
+import { weekdaysInMonth, fatorJornada, HORAS_POR_DIA } from './calendar';
 
 // Custo de um colaborador num mês.
 //
@@ -23,5 +24,8 @@ export const getEmployeeMonthCost = (
     .sort((a, b) => a.from.localeCompare(b.from))
     .pop();
 
-  return { cost: vigente ? vigente.cost : emp.defaultCost, hours: emp.defaultHours };
+  // Horas do mês pelo calendário real (dias úteis × 8h × fração da jornada),
+  // não um 160 fixo: em novembro/2026 são 21 dias, 168h para jornada integral.
+  const horas = weekdaysInMonth(monthKey) * HORAS_POR_DIA * fatorJornada(emp.defaultHours);
+  return { cost: vigente ? vigente.cost : emp.defaultCost, hours: horas };
 };

@@ -163,6 +163,12 @@ export interface EmployeeSummary {
   department: string;
   verticals: ClientCategory[]; // Verticais em que o player atua
   endDate?: string; // YYYY-MM-DD — preenchido quando colaborador saiu
+  /** YYYY-MM-DD — início do período que conta para a capacidade. */
+  capacidadeDesde?: string;
+  /** YYYY-MM-DD — fim do período que conta para a capacidade (ausente = ativo). */
+  capacidadeAte?: string;
+  /** Início ou fim veio dos apontamentos, não do cadastro. */
+  periodoInferido?: boolean;
 }
 
 export interface DepartmentSummary {
