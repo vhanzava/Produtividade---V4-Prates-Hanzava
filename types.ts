@@ -37,6 +37,12 @@ export interface MonthlyConfigEmp {
 
 export interface EmployeeConfig {
   name: string;
+  /**
+   * E-mail de login da pessoa. É o que liga o cadastro ao acesso: colaborador
+   * ativo com e-mail entra na ferramenta (só o Health Score, para ver); ao
+   * receber data de saída, perde o acesso sozinho. Ver access_by_roster.sql.
+   */
+  email?: string;
   department: DepartmentType;
   defaultCost: number;
   defaultHours: number;
@@ -207,6 +213,12 @@ export interface UserSession {
   email: string;
   isMaster: boolean;
   isAuthenticated: boolean;
+  /**
+   * Acesso vindo do cadastro de colaboradores, não da lista `allowed_users`:
+   * vê só o Health Score e não recebe nenhum dado da Produtividade (custos,
+   * salários, apontamentos).
+   */
+  healthOnly?: boolean;
   permissions: {
     canEditHealthScore: boolean;
     canEditProductivity: boolean;

@@ -246,7 +246,9 @@ const Settings: React.FC<SettingsProps> = ({ employees, clients, onUpdateEmploye
     const newEmps = [...localEmps];
     const emp = newEmps[index];
 
-    if (field === 'department' || field === 'name' || field === 'startDate' || field === 'endDate') {
+    if (field === 'email') {
+        emp.email = value.trim().toLowerCase() || undefined;
+    } else if (field === 'department' || field === 'name' || field === 'startDate' || field === 'endDate') {
         // @ts-ignore
         emp[field] = value;
     } else {
@@ -543,6 +545,16 @@ const Settings: React.FC<SettingsProps> = ({ employees, clients, onUpdateEmploye
                     <td className="col-fixa px-6 py-3.5 whitespace-nowrap text-sm font-medium text-gray-900">
                       <div className="flex flex-col gap-1">
                         <span>{emp.name}</span>
+                        {/* O e-mail liga o cadastro ao acesso: ativo com e-mail
+                            vê o Health Score; com data de saída, perde o acesso. */}
+                        <input
+                          type="email"
+                          placeholder="e-mail de login"
+                          title="Colaborador ativo com e-mail entra na ferramenta para ver o Health Score. Ao dar saída, o acesso cai sozinho."
+                          className="text-xs font-normal text-gray-600 bg-transparent border-0 border-b border-dashed border-gray-300 focus:border-brand-600 focus:ring-0 px-0 py-0.5 w-52"
+                          value={emp.email || ''}
+                          onChange={(e) => handleEmpChange(idx, 'email', e.target.value)}
+                        />
                         {churned && emp.endDate && (
                           <span className="text-[10px] bg-gray-200 text-gray-600 px-1.5 py-0.5 rounded w-fit font-medium">
                             Saiu em {new Date(emp.endDate + 'T00:00:00').toLocaleDateString('pt-BR')}

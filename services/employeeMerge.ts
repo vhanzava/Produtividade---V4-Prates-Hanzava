@@ -106,6 +106,9 @@ export const mergeEmployees = (employees: EmployeeConfig[]): EmployeeMergeResult
       ...base,
       name: nome,
       department: grupo.find(e => e.department && e.department !== 'Outros')?.department || base.department,
+      // Prefere o e-mail corporativo quando as identidades têm e-mails diferentes.
+      email: [base.email, ...grupo.map(e => e.email)].filter(Boolean).sort((a, b) =>
+        Number(b!.endsWith('@v4company.com')) - Number(a!.endsWith('@v4company.com')))[0],
       defaultCost: base.defaultCost > 0 ? base.defaultCost : Math.max(...grupo.map(e => e.defaultCost || 0)),
       startDate: inicios[0] || base.startDate,
       endDate: algumAtivo ? undefined : saidas[saidas.length - 1],

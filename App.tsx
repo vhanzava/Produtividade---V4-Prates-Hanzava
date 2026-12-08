@@ -138,11 +138,30 @@ const App: React.FC = () => {
             applyDefaultPeriod();
             return;
         }
-        fetchCloudData();
+        if (session.healthOnly) {
+            // Leitor do Health Score: nada de app_state (custos, salários,
+            // apontamentos). Só a lista de clientes, sem dados financeiros
+            // além do fee, servida por uma função do banco.
+            setCurrentModule('health');
+            fetchHealthClients();
+        } else {
+            fetchCloudData();
+        }
         fetchHealthInputs();
         fetchHealthHistory();
     }
-  }, [session]); // isOfflineMode é constante, não precisa estar na dependência
+  }, [session]);
+
+  const fetchHealthClients = async () => {
+      try {
+          const { data, error } = await supabase.rpc('health_clients');
+          if (error) throw error;
+          setClients((data || []) as ClientConfig[]);
+      } catch (err) {
+          console.error("Erro ao buscar clientes do Health Score:", err);
+          setStatusMsg("Erro na conexão com a nuvem.");
+      }
+  }; // isOfflineMode é constante, não precisa estar na dependência
 
   const fetchHealthHistory = async () => {
       try {
@@ -473,7 +492,7 @@ const App: React.FC = () => {
       newEntries: TimeEntry[],
       rangeStart: number,
       rangeEnd: number,
-      options?: { workspaceStatus?: Map<string, boolean>; buildMessage?: (added: { newEmps: number; newClients: number }) => string }
+      options?: { workspaceStatus?: Map<string, boolean>; emailsByExecutor?: Record<string, string>; buildMessage?: (added: { newEmps: number; newClients: number }) => string }
   ) => {
     const workspaceStatus = options?.workspaceStatus;
     const nonOverlappingEntries = entries.filter(e => {
@@ -507,7 +526,11 @@ const App: React.FC = () => {
     // e-mail) viram um colaborador só, e os apontamentos passam a apontar para
     // o nome canônico. Sem isso cada sincronização recriaria a duplicata.
     const fusaoEmp = mergeEmployees([...employees, ...newEmps]);
-    const updatedEmps = fusaoEmp.employees;
+    // E-mail de login vindo do eKyte, só onde o cadastro ainda não tem um:
+    // um e-mail digitado à mão em Configurações nunca é sobrescrito.
+    const emails = options?.emailsByExecutor || {};
+    const updatedEmps = fusaoEmp.employees.map(e =>
+        e.email || !emails[e.name] ? e : { ...e, email: emails[e.name] });
     const entriesCanon = canonicalizeEntries(mergedEntries, fusaoEmp.canonicalByKey);
 
     // O cadastro automático precisa enxergar APELIDOS, não só nomes.
@@ -580,6 +603,7 @@ const App: React.FC = () => {
 
     ingestEntries(result.entries, rangeStart, rangeEnd, {
         workspaceStatus: new Map(result.workspaces.map(w => [w.name, w.isActive])),
+        emailsByExecutor: result.emailsByExecutor,
         buildMessage: ({ newEmps, newClients }) => {
             const extras: string[] = [];
             if (newEmps > 0) extras.push(`${newEmps} novo(s) colaborador(es)`);
@@ -684,8 +708,8 @@ const App: React.FC = () => {
       return <Login onLogin={setSession} />;
   }
 
-  // Module Selection Screen
-  if (currentModule === 'none') {
+  // Module Selection Screen (leitor do Health Score não escolhe módulo)
+  if (currentModule === 'none' && !session.healthOnly) {
     return (
       <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center p-4 animate-fade-in">
         <div className="max-w-4xl w-full space-y-8">
@@ -740,7 +764,7 @@ const App: React.FC = () => {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between h-14 items-center">
             
-            <div className="flex items-center gap-3 cursor-pointer" onClick={() => setCurrentModule('none')}>
+            <div className="flex items-center gap-3 cursor-pointer" onClick={() => { if (!session.healthOnly) setCurrentModule('none'); }}>
               <div className={`p-1.5 rounded-lg ${currentModule === 'productivity' ? 'bg-blue-600' : 'bg-red-600'}`}>
                 {currentModule === 'productivity' ? <BarChart2 className="text-white" size={18} /> : <HeartPulse className="text-white" size={18} />}
               </div>
@@ -828,7 +852,7 @@ const App: React.FC = () => {
       </header>
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {currentModule === 'productivity' ? (
+        {currentModule === 'productivity' && !session.healthOnly ? (
              entries.length === 0 && clients.length === 0 ? (
               <div className="flex flex-col items-center justify-center min-h-[50vh] animate-fade-in-up">
                 <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100 text-center max-w-lg">

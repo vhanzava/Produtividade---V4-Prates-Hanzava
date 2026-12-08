@@ -94,6 +94,12 @@ export interface EkyteSyncResult {
   entries: TimeEntry[];
   workspaces: EkyteWorkspaceInfo[];
   stats: EkyteSyncStats;
+  /**
+   * Nome normalizado do executor -> e-mail de login no eKyte. Preenche o
+   * e-mail do cadastro de colaboradores, que é o que libera o acesso ao
+   * Health Score (ver access_by_roster.sql).
+   */
+  emailsByExecutor: Record<string, string>;
 }
 
 const pad = (value: number) => String(value).padStart(2, '0');
@@ -218,9 +224,15 @@ export const syncFromEkyte = async (
   workspaces.forEach(w => { if (w.id !== undefined) workspaceById.set(w.id, w.name); });
 
   const userById = new Map<string, string>();
+  const emailsByExecutor: Record<string, string> = {};
+  const guardaEmail = (nome: string | undefined, email: string | undefined) => {
+    const e = email?.trim().toLowerCase();
+    if (nome && e && e.includes('@')) emailsByExecutor[formatPersonName(nome)] = e;
+  };
   users.forEach(u => {
     const nome = u.name?.trim() || u.username?.trim() || u.email?.trim();
     if (u.id && nome) userById.set(String(u.id), nome);
+    guardaEmail(nome, u.email);
   });
 
   const rangeStart = parseEkyteDate(startDate)!;
@@ -260,6 +272,9 @@ export const syncFromEkyte = async (
       readRefName(tracking.workspace, ['name', 'title']) ??
       (tracking.workspaceId !== undefined ? workspaceById.get(tracking.workspaceId) : undefined);
 
+    if (executor && tracking.executor && typeof tracking.executor === 'object') {
+      guardaEmail(executor, (tracking.executor as Record<string, unknown>).email as string | undefined);
+    }
     if (!executor) stats.semExecutor += 1;
     if (!workspace) stats.semWorkspace += 1;
 
@@ -278,5 +293,5 @@ export const syncFromEkyte = async (
     stats.imported += 1;
   });
 
-  return { entries, workspaces, stats };
+  return { entries, workspaces, stats, emailsByExecutor };
 };

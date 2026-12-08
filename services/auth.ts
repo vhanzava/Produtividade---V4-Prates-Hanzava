@@ -15,7 +15,7 @@ const MASTER_EMAIL = 'vinicius.hanzava@v4company.com';
 /** Quem pode editar o Health Score além do master. */
 const HEALTH_SCORE_EDITORS = [
   'lara.davila@v4company.com',
-  'caina.rossini@v4company.com',
+  'anderson.moraes@v4company.com',
 ];
 
 /**
@@ -54,6 +54,38 @@ export type AccessResult =
  */
 export const fetchAccess = async (email: string): Promise<AccessResult> => {
   const normalized = email.trim().toLowerCase();
+
+  // Fonte principal: `my_access()`, que junta a lista `allowed_users` com o
+  // cadastro de colaboradores (access_by_roster.sql). É ela que dá acesso de
+  // leitura ao Health Score para o time ativo e tira de quem recebeu baixa.
+  try {
+    const { data, error } = await supabase.rpc('my_access');
+    if (!error) {
+      const a = (Array.isArray(data) ? data[0] : data) as
+        | { role?: string; is_master?: boolean; can_edit_health_score?: boolean; can_edit_productivity?: boolean }
+        | null;
+      if (!a || !a.role || a.role === 'none') return { status: 'denied' };
+      const healthOnly = a.role === 'health_viewer';
+      return {
+        status: 'ok',
+        session: {
+          email: normalized,
+          isMaster: !!a.is_master,
+          isAuthenticated: true,
+          healthOnly,
+          permissions: {
+            canEditHealthScore: !healthOnly && (!!a.can_edit_health_score || !!a.is_master),
+            canEditProductivity: !healthOnly && (!!a.can_edit_productivity || !!a.is_master),
+          },
+        },
+      };
+    }
+    // Função ainda não criada (SQL não rodou): segue para a lista antiga.
+    const ausente = error.code === 'PGRST202' || error.code === '42883' || /could not find the function/i.test(error.message);
+    if (!ausente) return { status: 'error', message: error.message };
+  } catch (err: any) {
+    return { status: 'error', message: err?.message || 'Falha ao verificar o acesso.' };
+  }
 
   try {
     const { data, error } = await supabase
